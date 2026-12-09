@@ -1,0 +1,444 @@
+(function () {
+  var P = window.PROFILE, ROWS = window.ROWS, ITEMS = window.ITEMS;
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function parse(s) { var p = s.split("-"); return new Date(+p[0], p[1] - 1, +p[2]); }
+  function status(it) {
+    if (!it.start) return null;
+    var now = new Date(); now.setHours(0, 0, 0, 0);
+    if (now > parse(it.end)) return null;
+    if (now >= parse(it.start)) return { cls: "live", label: "Sedang berlangsung" };
+    return { cls: "soon", label: "Akan datang" };
+  }
+
+  /* ---------- IndexedDB foto tambahan ---------- */
+  var db = null, mem = {};
+  function openDB() {
+    return new Promise(function (res) {
+      try {
+        var rq = indexedDB.open("portofolio-foto", 1);
+        rq.onupgradeneeded = function () {
+          rq.result.createObjectStore("foto", { keyPath: "id", autoIncrement: true }).createIndex("item", "item");
+        };
+        rq.onsuccess = function () { db = rq.result; res(); };
+        rq.onerror = function () { res(); };
+      } catch (e) { res(); }
+    });
+  }
+  function dbAll(itemId) {
+    return new Promise(function (res) {
+      if (!db) return res(mem[itemId] || []);
+      try {
+        var r = db.transaction("foto").objectStore("foto").index("item").getAll(itemId);
+        r.onsuccess = function () { res(r.result); }; r.onerror = function () { res([]); };
+      } catch (e) { res([]); }
+    });
+  }
+  function dbAdd(itemId, blob) {
+    return new Promise(function (res, rej) {
+      if (!db) { (mem[itemId] = mem[itemId] || []).push({ id: Date.now() + Math.random(), item: itemId, blob: blob }); return res(); }
+      try {
+        var t = db.transaction("foto", "readwrite"); t.objectStore("foto").add({ item: itemId, blob: blob });
+        t.oncomplete = function () { res(); }; t.onerror = function () { rej(t.error); };
+      } catch (e) { rej(e); }
+    });
+  }
+  function dbDel(itemId, id) {
+    return new Promise(function (res) {
+      if (!db) { mem[itemId] = (mem[itemId] || []).filter(function (x) { return x.id !== id; }); return res(); }
+      try {
+        var t = db.transaction("foto", "readwrite"); t.objectStore("foto").delete(id);
+        t.oncomplete = function () { res(); }; t.onerror = function () { res(); };
+      } catch (e) { res(); }
+    });
+  }
+  function shrink(file) {
+    return createImageBitmap(file).then(function (bmp) {
+      var k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      return new Promise(function (res) { c.toBlob(function (b) { res(b); }, "image/jpeg", 0.85); });
+    });
+  }
+
+  /* ---------- Hero & Marquee ---------- */
+  $("logo").textContent = P.short;
+  $("heroName").textContent = P.name;
+  $("heroImg").src = P.photo; $("heroImg").alt = P.photoAlt;
+  $("heroSummary").textContent = P.summary;
+  P.roles.forEach(function (r) { $("heroRoles").appendChild(el("li", null, r)); });
+  document.title = P.short + " · Portofolio";
+
+  var marqueeWords = P.roles.concat(["Stakeholder Relations", "MC & Moderator", "Leadership", "Strategic Communication"]);
+  var mqTrack = $("marqueeTrack");
+  marqueeWords.concat(marqueeWords).forEach(function (w) {
+    mqTrack.appendChild(el("span", null, w));
+  });
+
+  /* ---------- Interaktivitas 3D Tilt & Magnetic ---------- */
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function attachTilt(elTarget, maxDeg) {
+    if (reduce) return;
+    elTarget.addEventListener("mousemove", function (e) {
+      var r = elTarget.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width;
+      var y = (e.clientY - r.top) / r.height;
+      var rx = (0.5 - y) * maxDeg;
+      var ry = (x - 0.5) * maxDeg;
+      elTarget.style.setProperty("--mx", (x * 100) + "%");
+      elTarget.style.setProperty("--my", (y * 100) + "%");
+      elTarget.style.transform = "perspective(900px) rotateX(" + rx.toFixed(2) + "deg) rotateY(" + ry.toFixed(2) + "deg) translateY(-4px)";
+    });
+    elTarget.addEventListener("mouseleave", function () {
+      elTarget.style.transform = "";
+    });
+  }
+  attachTilt($("heroFrame"), 10);
+
+  /* ---------- Custom Cursor ---------- */
+  var dot = $("cursorDot"), ring = $("cursorRing");
+  if (!reduce && dot && ring) {
+    var mx = -100, my = -100, rx = -100, ry = -100;
+    window.addEventListener("mousemove", function (e) {
+      mx = e.clientX; my = e.clientY;
+      document.body.classList.add("has-cursor");
+      dot.style.left = mx + "px"; dot.style.top = my + "px";
+      var hoverable = e.target.closest("a, button, .card, .shot");
+      document.body.classList.toggle("cursor-hover", !!hoverable);
+    }, { passive: true });
+    (function loopCursor() {
+      rx += (mx - rx) * 0.18;
+      ry += (my - ry) * 0.18;
+      ring.style.left = rx + "px"; ring.style.top = ry + "px";
+      requestAnimationFrame(loopCursor);
+    })();
+  }
+
+  /* ---------- Render Bento Cards ---------- */
+  var rowsHost = $("baris"), rowEls = {}, cardThumbs = {};
+  var itemById = {}; ITEMS.forEach(function (i) { itemById[i.id] = i; });
+  var rowMeta = {}; ROWS.forEach(function (r) { rowMeta[r.id] = r; });
+
+  function setThumb(mediaWrap, it, extraSrc) {
+    mediaWrap.innerHTML = "";
+    var src = extraSrc || (it.photos[0] && it.photos[0].src);
+    var node;
+    if (!extraSrc && it.logo) {
+      node = el("div", "logo-tile");
+      var lg = el("img"); lg.src = it.logo; lg.alt = ""; node.appendChild(lg);
+    } else if (src) {
+      node = el("img"); node.src = src; node.alt = ""; node.loading = "lazy";
+      if (!extraSrc && it.photos[0].pos) node.style.objectPosition = it.photos[0].pos;
+    } else {
+      var t = rowMeta[it.row].tile;
+      node = el("div", "tile", it.mono || it.title.slice(0, 3));
+      node.style.background = "linear-gradient(135deg," + t[0] + "," + t[1] + ")";
+    }
+    mediaWrap.appendChild(node);
+    var st = status(it);
+    if (st) mediaWrap.appendChild(el("span", "tag", st.label));
+  }
+
+  ROWS.forEach(function (row) {
+    var its = ITEMS.filter(function (i) { return i.row === row.id; });
+    if (!its.length) return;
+
+    var sec = el("section", "row reveal");
+    sec.id = "sec-" + row.id;
+    sec.setAttribute("aria-labelledby", "h-" + row.id);
+
+    var head = el("div", "row-head");
+    var h = el("h2", null, row.title); h.id = "h-" + row.id;
+    var cnt = el("span", "row-count", its.length + " Item");
+    head.append(h, cnt);
+    sec.appendChild(head);
+
+    var grid = el("div", "grid");
+    its.forEach(function (it) {
+      var card = el("button", "card"); card.type = "button";
+      card.setAttribute("aria-label", it.title + ", " + it.role + (it.period ? ", " + it.period : ""));
+
+      var media = el("div", "card-media");
+      setThumb(media, it);
+
+      var body = el("div", "card-body");
+      if (it.period || it.place) {
+        body.appendChild(el("span", "card-period", [it.period, it.place].filter(Boolean).join(" · ")));
+      }
+      body.appendChild(el("strong", null, it.title));
+      body.appendChild(el("span", "role", it.role));
+
+      var foot = el("div", "card-foot");
+      foot.append(el("span", null, "Lihat Detail"), el("span", "card-arrow", "↗"));
+      body.appendChild(foot);
+
+      card.append(media, body);
+      card.addEventListener("click", function () { openModal(it.id); });
+      attachTilt(card, 7);
+
+      grid.appendChild(card);
+      cardThumbs[it.id] = { media: media, item: it };
+    });
+
+    sec.appendChild(grid);
+    rowsHost.appendChild(sec);
+    rowEls[row.id] = sec;
+  });
+
+  /* ---------- Scroll Reveal Observer ---------- */
+  if ("IntersectionObserver" in window && !reduce) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (ent) {
+        if (ent.isIntersecting) {
+          ent.target.classList.add("is-in");
+          io.unobserve(ent.target);
+        }
+      });
+    }, { threshold: 0.1 });
+    document.querySelectorAll(".reveal").forEach(function (elRev) { io.observe(elRev); });
+  } else {
+    document.querySelectorAll(".reveal").forEach(function (elRev) { elRev.classList.add("is-in"); });
+  }
+
+  /* ---------- Navigasi & Scrollspy ---------- */
+  var LABELS = { kerja: "Pengalaman Kerja", organisasi: "Organisasi", event: "Event", pembicara: "Pembicara", pendidikan: "Pendidikan", keahlian: "Keahlian" };
+  var fbox = $("filters");
+  var navItems = [{ label: "Beranda", target: $("beranda"), top: true }];
+  ROWS.forEach(function (r) { if (rowEls[r.id]) navItems.push({ label: LABELS[r.id] || r.title, target: rowEls[r.id] }); });
+  navItems.push({ label: "Kontak", target: $("kontak") });
+
+  var lockIdx = null, lastIdx = -1;
+  var links = navItems.map(function (it, i) {
+    var a = el("a", null, it.label); a.href = "#" + (it.target.id || "");
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      lockIdx = i; setActive(i);
+      var how = reduce ? "auto" : "smooth";
+      if (it.top) window.scrollTo({ top: 0, behavior: how });
+      else it.target.scrollIntoView({ behavior: how, block: "start" });
+    });
+    fbox.appendChild(a); return a;
+  });
+
+  function setActive(i) {
+    if (i === lastIdx) return; lastIdx = i;
+    links.forEach(function (a, k) {
+      if (k === i) a.setAttribute("aria-current", "true");
+      else a.removeAttribute("aria-current");
+    });
+    var fr = fbox.getBoundingClientRect(), lr = links[i].getBoundingClientRect();
+    if (lr.left < fr.left || lr.right > fr.right) fbox.scrollLeft += lr.left - fr.left - 16;
+  }
+
+  function spy() {
+    var idx = 0;
+    navItems.forEach(function (it, i) { if (it.target.getBoundingClientRect().top <= 160) idx = i; });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) idx = navItems.length - 1;
+    setActive(lockIdx !== null ? lockIdx : idx);
+  }
+  ["wheel", "touchmove", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { lockIdx = null; }, { passive: true }); });
+  var tick = false;
+  window.addEventListener("scroll", function () {
+    if (!tick) { tick = true; requestAnimationFrame(function () { tick = false; spy(); }); }
+  }, { passive: true });
+  window.addEventListener("resize", spy);
+  spy();
+
+  /* ---------- Mode Gelap / Terang ---------- */
+  var root = document.documentElement, themeBtn = $("themeBtn");
+  var mq = window.matchMedia ? matchMedia("(prefers-color-scheme: light)") : null;
+  var SUN = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  var MOON = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+  function isLight() { var t = root.getAttribute("data-theme"); return t ? t === "light" : !!(mq && mq.matches); }
+  function paintTheme() {
+    var light = isLight();
+    themeBtn.innerHTML = light ? MOON : SUN;
+    themeBtn.setAttribute("aria-label", light ? "Ganti ke mode gelap" : "Ganti ke mode terang");
+    themeBtn.title = light ? "Mode gelap" : "Mode terang";
+  }
+  try { var saved = localStorage.getItem("tema"); if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved); } catch (e) {}
+  themeBtn.addEventListener("click", function () {
+    var next = isLight() ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("tema", next); } catch (e) {}
+    paintTheme();
+  });
+  if (mq && mq.addEventListener) mq.addEventListener("change", paintTheme);
+  paintTheme();
+
+  /* ---------- Modal & Lightbox ---------- */
+  var modal = $("modal"), lb = $("lightbox"), lbImg = lb.querySelector("img");
+  var urls = [];
+  function freeUrls() { urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = []; }
+  modal.addEventListener("close", freeUrls);
+  modal.addEventListener("click", function (e) { if (e.target === modal) modal.close(); });
+  lb.addEventListener("click", function (e) { if (e.target === lb || e.target.id === "lbClose") lb.close(); });
+
+  function openModal(id) {
+    var it = itemById[id]; if (!it) return;
+    modal.innerHTML = ""; freeUrls();
+    var banner = el("div", "m-banner");
+    var close = el("button", "x", "✕"); close.type = "button"; close.setAttribute("aria-label", "Tutup");
+    close.onclick = function () { modal.close(); };
+
+    var body = el("div", "m-body");
+    var h = el("h2", null, it.title); h.id = "mTitle";
+    var meta = el("div", "m-meta");
+    var st = status(it);
+    if (st) meta.appendChild(el("span", "live", st.label));
+    meta.appendChild(el("span", null, it.role));
+    if (it.period) meta.appendChild(el("span", "muted", it.period));
+    if (it.place) meta.appendChild(el("span", "muted", it.place));
+    body.append(h, meta);
+    if (it.description) body.appendChild(el("p", "m-desc", it.description));
+
+    var hasB = it.bullets.length, hasS = it.skills.length;
+    if (hasB || hasS) {
+      var cols = el("div", "m-cols");
+      if (hasB) {
+        var s1 = el("section"); s1.appendChild(el("h3", null, "Tanggung jawab & kontribusi"));
+        var ul = el("ul", "checks"); it.bullets.forEach(function (b) { ul.appendChild(el("li", null, b)); });
+        s1.appendChild(ul); cols.appendChild(s1);
+      }
+      if (hasS) {
+        var s2 = el("section"); s2.appendChild(el("h3", null, it.row === "keahlian" ? "Daftar keahlian" : "Kompetensi"));
+        var sk = el("ul", "skills"); it.skills.forEach(function (b) { sk.appendChild(el("li", null, b)); });
+        s2.appendChild(sk); cols.appendChild(s2);
+      }
+      if (!hasB) cols.style.gridTemplateColumns = "1fr";
+      body.appendChild(cols);
+    }
+
+    if (it.links && it.links.length) {
+      var lk = el("div", "m-links");
+      it.links.forEach(function (l) {
+        var a = el("a", null, l.label); a.href = l.href; a.target = "_blank"; a.rel = "noopener"; lk.appendChild(a);
+      });
+      body.appendChild(lk);
+    }
+
+    var gal = el("section", "m-gallery");
+    gal.appendChild(el("h3", null, "Dokumentasi"));
+    var grow = el("div", "g-row"); gal.appendChild(grow);
+    var empty = el("p", "empty", it.start && status(it) ? "Dokumentasi menyusul setelah acara berlangsung." : "Belum ada dokumentasi.");
+    var err = el("p", "m-err"); err.hidden = true;
+    var input = el("input"); input.type = "file"; input.accept = "image/*"; input.multiple = true; input.hidden = true;
+    var add = el("button", "add"); add.type = "button"; add.append(el("b", null, "+"), el("span", null, "Tambah foto"));
+    add.onclick = function () { input.click(); };
+
+    function shot(src, alt, onDel) {
+      var b = el("div", "shot");
+      var im = el("img"); im.src = src; im.alt = alt; b.appendChild(im);
+      b.tabIndex = 0; b.setAttribute("role", "button"); b.setAttribute("aria-label", "Perbesar foto: " + alt);
+      var open = function () { lbImg.src = src; lbImg.alt = alt; lb.showModal(); };
+      b.addEventListener("click", function (e) { if (e.target.classList.contains("del")) return; open(); });
+      b.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+      if (onDel) {
+        var d = el("button", "del", "✕"); d.type = "button"; d.setAttribute("aria-label", "Hapus foto");
+        d.onclick = onDel; b.appendChild(d);
+      }
+      return b;
+    }
+
+    function render() {
+      grow.innerHTML = "";
+      it.photos.forEach(function (p) {
+        var im = shot(p.src, p.alt);
+        if (p.w) { im.querySelector("img").width = p.w; im.querySelector("img").height = p.h; }
+        grow.appendChild(im);
+      });
+      return dbAll(id).then(function (list) {
+        freeUrls();
+        list.forEach(function (r) {
+          var u = URL.createObjectURL(r.blob); urls.push(u);
+          grow.appendChild(shot(u, "Foto tambahan untuk " + it.title, document.body.classList.contains("edit") ? function () {
+            dbDel(id, r.id).then(function () { render(); refreshThumb(id); });
+          } : null));
+        });
+        empty.hidden = it.photos.length + list.length > 0;
+        grow.appendChild(add);
+      });
+    }
+
+    input.addEventListener("change", function () {
+      err.hidden = true;
+      var files = [].slice.call(input.files); input.value = "";
+      files.reduce(function (p, f) {
+        return p.then(function () { return shrink(f).then(function (b) { return dbAdd(id, b); }); });
+      }, Promise.resolve()).then(function () { return render(); }).then(function () { refreshThumb(id); })
+        .catch(function () { err.textContent = "Foto tidak bisa ditambahkan. Pilih file JPG, PNG, atau WebP lalu coba lagi."; err.hidden = false; });
+    });
+
+    gal.append(empty, err, input);
+    body.appendChild(gal);
+
+    var first = it.logo ? null : it.photos[0];
+    if (first) {
+      var bi = el("img"); bi.src = first.src; bi.alt = "";
+      if (first.pos) bi.style.objectPosition = first.pos;
+      banner.appendChild(bi);
+    } else if (it.logo) {
+      var lt = el("div", "logo-tile"); var li2 = el("img"); li2.src = it.logo; li2.alt = it.title; lt.appendChild(li2); banner.appendChild(lt);
+    } else {
+      var t = rowMeta[it.row].tile;
+      var tl = el("div", "tile", it.mono || "");
+      tl.style.background = "linear-gradient(135deg," + t[0] + "," + t[1] + ")";
+      banner.appendChild(tl);
+    }
+
+    modal.append(close, banner, body);
+    render().then(function () {
+      if (!first && !it.logo) dbAll(id).then(function (l) {
+        if (l[0]) {
+          var u = URL.createObjectURL(l[0].blob); urls.push(u);
+          banner.innerHTML = ""; var bi = el("img"); bi.src = u; bi.alt = ""; banner.appendChild(bi);
+        }
+      });
+    });
+    modal.showModal();
+    modal.scrollTop = 0;
+  }
+
+  function refreshThumb(id) {
+    var entry = cardThumbs[id]; if (!entry || entry.item.photos.length) return;
+    dbAll(id).then(function (l) {
+      if (l[0]) { var u = URL.createObjectURL(l[0].blob); setThumb(entry.media, entry.item, u); }
+      else setThumb(entry.media, entry.item);
+    });
+  }
+
+  /* ---------- Kontak & Mode Edit ---------- */
+  var cl = $("contactList");
+  P.contacts.forEach(function (c) {
+    var li = el("li"), a = el("a");
+    a.href = c.href; if (/^https?:/.test(c.href)) { a.target = "_blank"; a.rel = "noopener"; }
+    a.append(el("span", null, c.label), el("strong", null, c.value));
+    li.appendChild(a);
+    if (c.copy) {
+      var b = el("button", "copy", "Salin"); b.type = "button";
+      b.onclick = function () {
+        var done = function () { b.textContent = "Tersalin"; setTimeout(function () { b.textContent = "Salin"; }, 1500); };
+        try { navigator.clipboard.writeText(c.value).then(done, function () { b.textContent = "Salin manual"; }); } catch (e) { b.textContent = "Salin manual"; }
+      };
+      li.appendChild(b);
+    }
+    cl.appendChild(li);
+  });
+
+  $("finePrint").textContent = "© " + new Date().getFullYear() + " " + P.name + ".";
+  var editToggle = $("editToggle");
+  if (editToggle) {
+    editToggle.textContent = "Mode kelola foto";
+    editToggle.onclick = function () {
+      var on = document.body.classList.toggle("edit");
+      editToggle.textContent = on ? "Selesai kelola foto" : "Mode kelola foto";
+    };
+  }
+
+  openDB();
+})();

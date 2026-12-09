@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <script>try{var t=localStorage.getItem("tema");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tahta Raja · Portofolio</title>
+  <meta name="description" content="Portofolio Tahta Raja Humami Mu In: Pengalaman Kerja, event management, dan public speaking.">
+  <meta property="og:title" content="Tahta Raja · Portofolio">
+  <meta property="og:description" content="Kehumasan, event management, dan public speaking.">
+  <meta property="og:image" content="images/foto-utama.jpg">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b0d13'/><circle cx='16' cy='16' r='7' fill='%23ff4d2d'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="cursor-dot" id="cursorDot" aria-hidden="true"></div>
+  <div class="cursor-ring" id="cursorRing" aria-hidden="true"></div>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <a class="skip" href="#baris">Langsung ke daftar pengalaman</a>
+
+  <header class="nav" id="nav">
+    <a class="logo magnetic" href="#beranda" id="logo"></a>
+    <nav aria-label="Menu bagian halaman" class="filters" id="filters"></nav>
+    <button type="button" class="theme magnetic" id="themeBtn"></button>
+  </header>
+
+  <main id="beranda">
+    <section class="hero" aria-labelledby="heroName">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="pulse-dot"></span> Portofolio </div>
+          <h1 id="heroName"></h1>
+          <ul class="chips" id="heroRoles"></ul>
+          <p class="synopsis" id="heroSummary"></p>
+          <div class="hero-actions">
+            <a class="btn btn-primary magnetic" href="#baris">
+              <span>Eksplorasi Pengalaman</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M7 7h10v10"/></svg>
+            </a>
+            <a class="btn btn-ghost magnetic" href="#kontak">Hubungi Saya</a>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="photo-frame" id="heroFrame">
+            <img id="heroImg" alt="">
+            <div class="frame-shine"></div>
+          </div>
+          <div class="float-badge badge-top">Public Relations</div>
+          <div class="float-badge badge-bottom">Event & Speaking</div>
+        </div>
+      </div>
+
+      <div class="marquee" aria-hidden="true">
+        <div class="marquee-track" id="marqueeTrack"></div>
+      </div>
+    </section>
+
+    <div id="baris" class="rows"></div>
+  </main>
+
+  <footer id="kontak" class="foot">
+    <div class="foot-head reveal">
+      <span class="eyebrow">Mari Berkolaborasi</span>
+      <h2>Let's Connect</h2>
+    </div>
+    <ul class="contacts reveal" id="contactList"></ul>
+    <p class="fine"><span id="finePrint"></span> <button type="button" class="linklike" id="editToggle"></button></p>
+  </footer>
+
+  <dialog id="modal" aria-labelledby="mTitle"></dialog>
+  <dialog id="lightbox" aria-label="Foto"><button type="button" class="x" id="lbClose" aria-label="Tutup foto">✕</button><img alt=""></dialog>
+
+  <script src="data.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
