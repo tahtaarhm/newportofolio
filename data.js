@@ -142,9 +142,9 @@ window.ITEMS = [
     ],
     skills: ["Event Coordination", "Public Relations", "Communication & Interpersonal Skills", "Teamwork & Collaboration"],
     photos: [
-      { src: "images/sydc-2.jpg", w: 1400, h: 630, alt: "Foto Bersama peserta SYDC #", pos: "50% 60%" },
-      { src: "images/sydc-1.jpg", w: 840, h: 1120, alt: "Closing Statement Sebelum Kepulangan Peserta", pos: "50% 30%" },
-      { src: "images/sydc-3.jpg", w: 840, h: 1120, alt: "Foto Bersama Kelompok 1 di depan Gedung Rektorat UI", pos: "50% 30%" }
+      { src: "images/sydc-2.JPG", w: 1400, h: 630, alt: "Foto Bersama peserta SYDC #", pos: "50% 60%" },
+      { src: "images/sydc-1.JPG", w: 840, h: 1120, alt: "Closing Statement Sebelum Kepulangan Peserta", pos: "50% 30%" },
+      { src: "images/sydc-3.JPG", w: 840, h: 1120, alt: "Foto Bersama Kelompok 1 di depan Gedung Rektorat UI", pos: "50% 30%" }
     ]
   },
 
